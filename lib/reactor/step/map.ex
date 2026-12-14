@@ -228,7 +228,7 @@ defmodule Reactor.Step.Map do
 
       {:ok, result}
     else
-      {:ok, Map.values(result)}
+      {:ok, Enum.map(result, &elem(&1, 1))}
     end
   end
 
