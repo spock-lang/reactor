@@ -109,7 +109,7 @@ defmodule Reactor.Step.Recurse do
 
     cond do
       # Check exit condition if provided
-      exit_condition && exit_condition.(result) ->
+      exit_condition && eval_exit_condition(exit_condition, result) ->
         {:ok, result}
 
       # Check max iterations if provided
@@ -134,6 +134,9 @@ defmodule Reactor.Step.Recurse do
         {:ok, result, [recursive_step]}
     end
   end
+
+  defp eval_exit_condition({m, f, a}, result), do: apply(m, f, [result | a])
+  defp eval_exit_condition(fun, result) when is_function(fun, 1), do: fun.(result)
 
   defp handle_iteration_result(error, _context, _options) do
     # If the inner reactor execution fails, propagate the error
