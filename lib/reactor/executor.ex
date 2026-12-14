@@ -73,9 +73,15 @@ defmodule Reactor.Executor do
     do: {:error, MissingReturnError.exception(reactor: reactor)}
 
   def run(reactor, inputs, context, options) when reactor.state in ~w[pending halted]a do
-    with {:ok, reactor, state} <- Executor.Init.init(reactor, inputs, context, options),
-         {:ok, context} <- Executor.Hooks.init(reactor, reactor.context) do
-      execute(%{reactor | context: context}, state)
+    with {:ok, reactor, state} <- Executor.Init.init(reactor, inputs, context, options) do
+      case Executor.Hooks.init(reactor, reactor.context) do
+        {:ok, context} ->
+          execute(%{reactor | context: context}, state)
+
+        {:error, reason} ->
+          maybe_release_pool(state)
+          {:error, reason}
+      end
     end
   end
 
