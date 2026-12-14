@@ -127,6 +127,11 @@ defmodule Reactor.Executor.StepRunner do
         Hooks.event(reactor, {:undo_error, error}, step, context)
         {:error, error}
     end
+  rescue
+    reason ->
+      error = UndoStepError.exception(step: step, error: reason, stacktrace: __STACKTRACE__)
+      Hooks.event(reactor, {:undo_error, error}, step, context)
+      {:error, error}
   end
 
   defp evaluate_guards(_reactor, step, _arguments, _context) when step.guards == [], do: :cont
