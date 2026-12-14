@@ -33,17 +33,51 @@ defmodule Reactor.Executor.ConcurrencyTracker do
 
   @doc false
   @impl true
-  @spec init(any) :: {:ok, %{table: atom | :ets.tid(), releases: %{reference() => pool_key}}}
+  @spec init(any) ::
+          {:ok,
+           %{
+             table: atom | :ets.tid(),
+             releases: %{reference() => pool_key},
+             pool_monitors: %{pool_key => reference()},
+             monitor_pools: %{reference() => pool_key}
+           }}
   def init(_) do
     table = :ets.new(__MODULE__, ~w[set named_table public]a)
-    {:ok, %{table: table, releases: %{}}}
+    {:ok, %{table: table, releases: %{}, pool_monitors: %{}, monitor_pools: %{}}}
   end
 
   @doc false
   @impl true
-  def handle_cast({:monitor, pid}, state) do
-    Process.monitor(pid)
-    {:noreply, state}
+  def handle_cast({:monitor, pool_key, pid}, state) do
+    if :ets.member(state.table, pool_key) do
+      ref = Process.monitor(pid)
+
+      {:noreply,
+       %{
+         state
+         | pool_monitors: Map.put(state.pool_monitors, pool_key, ref),
+           monitor_pools: Map.put(state.monitor_pools, ref, pool_key)
+       }}
+    else
+      {:noreply, state}
+    end
+  end
+
+  def handle_cast({:demonitor, pool_key}, state) do
+    case Map.pop(state.pool_monitors, pool_key) do
+      {nil, _pool_monitors} ->
+        {:noreply, state}
+
+      {ref, pool_monitors} ->
+        Process.demonitor(ref, [:flush])
+
+        {:noreply,
+         %{
+           state
+           | pool_monitors: pool_monitors,
+             monitor_pools: Map.delete(state.monitor_pools, ref)
+         }}
+    end
   end
 
   def handle_cast({:release_on_exit, pid, pool_key}, state) do
@@ -56,8 +90,21 @@ defmodule Reactor.Executor.ConcurrencyTracker do
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     case Map.pop(state.releases, ref) do
       {nil, _releases} ->
-        :ets.select_delete(state.table, [{{:_, :_, :_, :"$1"}, [], [{:==, :"$1", pid}]}])
-        {:noreply, state}
+        case Map.pop(state.monitor_pools, ref) do
+          {nil, _monitor_pools} ->
+            :ets.select_delete(state.table, [{{:_, :_, :_, :"$1"}, [], [{:==, :"$1", pid}]}])
+            {:noreply, state}
+
+          {pool_key, monitor_pools} ->
+            :ets.delete(state.table, pool_key)
+
+            {:noreply,
+             %{
+               state
+               | monitor_pools: monitor_pools,
+                 pool_monitors: Map.delete(state.pool_monitors, pool_key)
+             }}
+        end
 
       {pool_key, releases} ->
         release(pool_key)
@@ -73,7 +120,7 @@ defmodule Reactor.Executor.ConcurrencyTracker do
     key = make_ref()
     caller = self()
     :ets.insert(__MODULE__, {key, concurrency_limit, concurrency_limit, caller})
-    GenServer.cast(__MODULE__, {:monitor, caller})
+    GenServer.cast(__MODULE__, {:monitor, key, caller})
     key
   end
 
@@ -86,6 +133,7 @@ defmodule Reactor.Executor.ConcurrencyTracker do
   @spec release_pool(pool_key) :: :ok
   def release_pool(pool_key) do
     :ets.delete(__MODULE__, pool_key)
+    GenServer.cast(__MODULE__, {:demonitor, pool_key})
     :ok
   end
 
