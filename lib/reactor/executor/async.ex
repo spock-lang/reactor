@@ -111,7 +111,7 @@ defmodule Reactor.Executor.Async do
 
   defp got_worse?(:recurse, :undo), do: true
   defp got_worse?(:recurse, :halt), do: true
-  defp got_worse?(:undo, :halt), do: true
+  defp got_worse?(:halt, :undo), do: true
   defp got_worse?(_old, _new), do: false
 
   defp handle_completed_step(reactor, state, {task, step, {:skip, result}}) do
