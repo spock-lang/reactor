@@ -406,7 +406,7 @@ defmodule Reactor.Executor.StepRunner do
        )
        when is_list(intermediate_value) do
     if Keyword.keyword?(intermediate_value) do
-      case Keyword.fetch(intermediate_value, key) do
+      case (if is_atom(key), do: Keyword.fetch(intermediate_value, key), else: :error) do
         {:ok, intermediate_value} ->
           perform_argument_subpath(
             value,
