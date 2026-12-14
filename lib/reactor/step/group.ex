@@ -131,7 +131,7 @@ defmodule Reactor.Step.Group do
       {:ok, result}
     else
       {:error, reason} -> {:error, reason}
-      {:halt, reactor} -> {:halt, reactor}
+      {:halted, reactor} -> {:halt, reactor}
     end
   end
 
