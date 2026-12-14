@@ -42,29 +42,49 @@ defmodule Reactor.Executor.Async do
 
     process_contexts = Executor.Hooks.get_process_contexts(reactor)
 
-    started =
-      steps
-      |> Enum.take(locked_concurrency)
-      |> Enum.reduce_while(%{}, fn step, started ->
-        case start_task_for_step(
-               reactor,
-               state,
-               step,
-               supervisor,
-               state.concurrency_key,
-               process_contexts
-             ) do
-          {:ok, task} -> {:cont, Map.put(started, task, step)}
-          {:error, reason} -> {:halt, {:error, reason}}
-        end
-      end)
+    steps
+    |> Enum.take(locked_concurrency)
+    |> Enum.reduce_while({:ok, %{}}, fn step, {:ok, started} ->
+      case start_task_for_step(
+             reactor,
+             state,
+             step,
+             supervisor,
+             state.concurrency_key,
+             process_contexts
+           ) do
+        {:ok, task} -> {:cont, {:ok, Map.put(started, task, step)}}
+        {:error, reason} -> {:halt, {:error, reason, started}}
+      end
+    end)
+    |> case do
+      {:ok, started} when map_size(started) > 0 ->
+        release_concurrency_resources_to_pool(
+          state.concurrency_key,
+          locked_concurrency - map_size(started)
+        )
 
-    if map_size(started) > 0 do
-      reactor = add_task_edges(reactor, started)
-      state = %{state | current_tasks: Map.merge(state.current_tasks, started)}
-      {:recurse, reactor, state}
-    else
-      {:continue, reactor, state}
+        reactor = add_task_edges(reactor, started)
+        state = %{state | current_tasks: Map.merge(state.current_tasks, started)}
+        {:recurse, reactor, state}
+
+      {:ok, _empty} ->
+        release_concurrency_resources_to_pool(state.concurrency_key, locked_concurrency)
+        {:continue, reactor, state}
+
+      {:error, reason, started} ->
+        release_concurrency_resources_to_pool(
+          state.concurrency_key,
+          locked_concurrency - map_size(started)
+        )
+
+        if map_size(started) > 0 do
+          reactor = add_task_edges(reactor, started)
+          state = %{state | current_tasks: Map.merge(state.current_tasks, started)}
+          {:undo, reactor, add_error(state, reason)}
+        else
+          {:error, reason}
+        end
     end
   end
 
@@ -78,6 +98,8 @@ defmodule Reactor.Executor.Async do
      )}
   rescue
     error -> {:error, error}
+  catch
+    :exit, reason -> {:error, reason}
   end
 
   @doc """
